@@ -11,12 +11,6 @@ import { config } from "../../config/config.js";
  * the actual match page, and listen for the page's OWN network requests
  * as it fetches its own data. Nothing is forged — we're just watching
  * traffic a real browser generates naturally.
- *
- * Trade-off vs the old axios approach: slower (a few seconds per match
- * instead of milliseconds), and needs a Chromium binary (Puppeteer
- * downloads this automatically on install). But it's the legitimate way
- * to get past bot detection, since we're not bypassing anything — we're
- * just being an actual browser.
  */
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,10 +18,6 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Loads a Sofascore match page and captures JSON responses matching the
  * given endpoint patterns.
- *
- * @param {string} matchUrl - full match page URL
- * @param {Object<string, RegExp>} endpointPatterns - key -> regex to match against response URLs
- * @param {number} waitAfterLoadMs - extra time to let late/lazy-loaded requests fire
  */
 async function captureMatchPageResponses(matchUrl, endpointPatterns, waitAfterLoadMs = 4000) {
   const browser = await puppeteer.launch({
@@ -59,10 +49,6 @@ async function captureMatchPageResponses(matchUrl, endpointPatterns, waitAfterLo
     });
 
     await page.goto(matchUrl, { waitUntil: "networkidle2", timeout: 45000 });
-
-    // Some tabs (best players, lineups) only fetch their data once you
-    // click that tab. Give the page a little extra time in case anything
-    // is still lazy-loading after the initial network-idle point.
     await delay(waitAfterLoadMs);
   } finally {
     await browser.close();
@@ -86,7 +72,7 @@ export async function getAllAvailableMatchData(eventId, matchSlug) {
   if (missing.length > 0) {
     console.warn(
       `sofascore (puppeteer): did not capture responses for: ${missing.join(", ")}. ` +
-        `These may require clicking a specific tab on the page — see clickTabAndCapture().`
+        `These may require clicking a specific tab on the page — see getMatchDataViaTabClick().`
     );
   }
 
@@ -94,10 +80,10 @@ export async function getAllAvailableMatchData(eventId, matchSlug) {
 }
 
 /**
- * For data that only loads when a specific tab is clicked (e.g. "Lineups",
- * "Best players" on some layouts). Pass the visible text of the tab to
- * click. Use this once we've confirmed via dev tools which tabs trigger
- * which requests.
+ * For data that only loads when a specific tab is clicked. Pass the visible
+ * text of the tab to click. Tries real interactive elements (button/a/role=tab)
+ * first, then falls back to plain div/span tabs (picking the LAST visible
+ * match, since nav tabs tend to render after page headings with the same text).
  */
 export async function getMatchDataViaTabClick(eventId, matchSlug, tabText, endpointPatterns) {
   const matchUrl = config.request.sofascoreReferer + matchSlug;
@@ -127,41 +113,59 @@ export async function getMatchDataViaTabClick(eventId, matchSlug, tabText, endpo
 
     await page.goto(matchUrl, { waitUntil: "networkidle2", timeout: 45000 });
 
-    // Wait for the tab element to actually exist before trying to click it —
-    // fixes the race condition where the click fires before the tab has
-    // rendered, which was causing intermittent empty results.
-       const clickTab = async () => {
+    const findAndClick = (text, selector, preferLast) => {
+      const candidates = [...document.querySelectorAll(selector)].filter(
+        (e) => e.textContent?.trim() === text
+      );
+      const visible = candidates.filter((e) => {
+        const rect = e.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      const pool = visible.length > 0 ? visible : candidates;
+      const target = preferLast ? pool[pool.length - 1] : pool[0];
+      if (target) {
+        target.click();
+        return true;
+      }
+      return false;
+    };
+
+    const clickTab = async () => {
+      // Try narrow selector first (real interactive elements)
       try {
         await page.waitForFunction(
           (text) =>
             [...document.querySelectorAll('button, a, [role="tab"]')].some(
               (e) => e.textContent?.trim() === text
             ),
-          { timeout: 15000 },
+          { timeout: 8000 },
           tabText
         );
+        const clicked = await page.evaluate(
+          findAndClick,
+          tabText,
+          'button, a, [role="tab"]',
+          false
+        );
+        if (clicked) return true;
+      } catch {
+        // fall through to broader search below
+      }
+
+      // Fallback: some tabs are plain divs/spans, not real buttons/links.
+      try {
+        await page.waitForFunction(
+          (text) =>
+            [...document.querySelectorAll("div, span")].some(
+              (e) => e.textContent?.trim() === text
+            ),
+          { timeout: 8000 },
+          tabText
+        );
+        return await page.evaluate(findAndClick, tabText, "div, span", true);
       } catch {
         return false;
       }
-
-      return page.evaluate((text) => {
-        const candidates = [
-          ...document.querySelectorAll('button, a, [role="tab"]'),
-        ].filter((e) => e.textContent?.trim() === text);
-
-        // prefer a visible, clickable one (has real dimensions on screen)
-        const target =
-          candidates.find((e) => {
-            const rect = e.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
-          }) ?? candidates[0];
-
-        if (target) {
-          target.click();
-          return true;
-        }
-        return false;
-      }, tabText);
     };
 
     let clicked = await clickTab();
@@ -171,9 +175,6 @@ export async function getMatchDataViaTabClick(eventId, matchSlug, tabText, endpo
 
     await delay(4000);
 
-    // If the click "succeeded" but we still got nothing (page was ready but
-    // the request hadn't fired yet, or click landed slightly early), retry
-    // once — cheaper than failing the whole run.
     const gotNothing = Object.keys(endpointPatterns).every(
       (k) => results[k] === undefined
     );
