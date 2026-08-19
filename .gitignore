@@ -1,0 +1,7 @@
+node_modules/
+.env
+data/raw/*
+data/reports/*
+!data/raw/.gitkeep
+!data/reports/.gitkeep
+*.log

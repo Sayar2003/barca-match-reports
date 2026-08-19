@@ -1,0 +1,21 @@
+{
+  "name": "barca-match-reports",
+  "version": "0.1.0",
+  "description": "Scrapes FotMob and Sofascore for Barcelona match data and generates formatted match reports (text + charts) for posting on X",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "report": "node src/index.js --match",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "chart.js": "^3.9.1",
+    "dotenv": "^16.4.5",
+    "puppeteer": "^23.4.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
