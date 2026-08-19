@@ -127,23 +127,61 @@ export async function getMatchDataViaTabClick(eventId, matchSlug, tabText, endpo
 
     await page.goto(matchUrl, { waitUntil: "networkidle2", timeout: 45000 });
 
-    // Click the tab by its visible text
-    const clicked = await page.evaluate((text) => {
-      const el = [...document.querySelectorAll("button, a, div")].find(
-        (e) => e.textContent?.trim() === text
-      );
-      if (el) {
-        el.click();
-        return true;
+    // Wait for the tab element to actually exist before trying to click it —
+    // fixes the race condition where the click fires before the tab has
+    // rendered, which was causing intermittent empty results.
+       const clickTab = async () => {
+      try {
+        await page.waitForFunction(
+          (text) =>
+            [...document.querySelectorAll('button, a, [role="tab"]')].some(
+              (e) => e.textContent?.trim() === text
+            ),
+          { timeout: 15000 },
+          tabText
+        );
+      } catch {
+        return false;
       }
-      return false;
-    }, tabText);
 
+      return page.evaluate((text) => {
+        const candidates = [
+          ...document.querySelectorAll('button, a, [role="tab"]'),
+        ].filter((e) => e.textContent?.trim() === text);
+
+        // prefer a visible, clickable one (has real dimensions on screen)
+        const target =
+          candidates.find((e) => {
+            const rect = e.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          }) ?? candidates[0];
+
+        if (target) {
+          target.click();
+          return true;
+        }
+        return false;
+      }, tabText);
+    };
+
+    let clicked = await clickTab();
     if (!clicked) {
       console.warn(`Could not find a tab with text "${tabText}" on the page.`);
     }
 
-    await delay(3000);
+    await delay(4000);
+
+    // If the click "succeeded" but we still got nothing (page was ready but
+    // the request hadn't fired yet, or click landed slightly early), retry
+    // once — cheaper than failing the whole run.
+    const gotNothing = Object.keys(endpointPatterns).every(
+      (k) => results[k] === undefined
+    );
+    if (clicked && gotNothing) {
+      console.warn(`No data captured for "${tabText}" on first try — retrying once...`);
+      await clickTab();
+      await delay(4000);
+    }
   } finally {
     await browser.close();
   }

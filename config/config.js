@@ -19,16 +19,14 @@ export const config = {
     sofascore: {
       // NOTE: real base is www.sofascore.com/api/v1, not api.sofascore.com
       baseUrl: "https://www.sofascore.com/api/v1",
-      endpoints: {
+           endpoints: {
         // confirmed working via dev tools, 2026-08 — {eventId} = Sofascore match ID
         matchStatistics: "/event/{eventId}/statistics",
         bestPlayers: "/event/{eventId}/best-players/summary",
         playerOfTheMatch: "/event/{eventId}/player-of-the-match",
-        // TODO still to find: shotmap, lineups/player stats detail, heatmap
-        // likely candidates based on Sofascore's known API shape:
-        // shotmap: "/event/{eventId}/shotmap"
-        // lineups: "/event/{eventId}/lineups"
-        // heatmap: "/event/{eventId}/player/{playerId}/heatmap"
+        lineups: "/event/{eventId}/lineups",
+        shotmap: "/event/{eventId}/shotmap",
+        // TODO still to find: player heatmap
       },
     },
   },
