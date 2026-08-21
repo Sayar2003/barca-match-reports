@@ -338,8 +338,30 @@ export function playerPerformanceStats(match) {
 }
 
 export function generateHookInsight(allInsights) {
-  return {
-    summary: null,
-    source: null,
-  };
+  const candidates = [];
+
+  const xg = allInsights.xgVsActual;
+  if (xg?.stats?.barca?.xGDiff != null) {
+    candidates.push({
+      score: Math.abs(xg.stats.barca.xGDiff),
+      summary: `Barça ${xg.stats.barca.xGDiff >= 0 ? "outscored" : "underperformed"} their xG by ${Math.abs(xg.stats.barca.xGDiff).toFixed(2)} (${xg.stats.barca.goals} goals from ${xg.stats.barca.xG} xG)`,
+      source: "xgVsActual",
+    });
+  }
+
+  const press = allInsights.pressingStructure;
+  if (press?.stats?.tackleSuccessRate != null) {
+    candidates.push({
+      score: Math.abs(press.stats.tackleSuccessRate - 0.6) * 10,
+      summary: `Tackle success rate of ${(press.stats.tackleSuccessRate * 100).toFixed(0)}% (${press.stats.tacklesWon}/${press.stats.tacklesAttempted})`,
+      source: "pressingStructure",
+    });
+  }
+
+  if (candidates.length === 0) {
+    return { summary: null, source: null };
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return { summary: candidates[0].summary, source: candidates[0].source };
 }
