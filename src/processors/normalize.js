@@ -118,7 +118,7 @@ function buildTeamStats(statisticsData, shotmapData, side) {
 }
 
 /** Maps one Sofascore lineups player entry into our normalized player shape. */
-function buildPlayer(entry) {
+function buildPlayer(entry,side) {
   const info = entry.player ?? {};
   const s = entry.statistics ?? {};
 
@@ -132,7 +132,7 @@ function buildPlayer(entry) {
       : null;
 
   return {
-    name: info.name ?? null,
+    name: info.name ?? null, team: side ?? null,
     position: entry.position ?? info.position ?? null,
     isSubstitute: entry.substitute ?? null,
     minutesPlayed: s.minutesPlayed ?? null,
@@ -208,8 +208,8 @@ export function normalizeMatch(raw, meta = {}) {
   const lineupsHome = raw.lineups?.home;
   const lineupsAway = raw.lineups?.away;
 
-  const homePlayers = (lineupsHome?.players ?? []).map(buildPlayer);
-  const awayPlayers = (lineupsAway?.players ?? []).map(buildPlayer);
+  const homePlayers = (lineupsHome?.players ?? []).map((p) => buildPlayer(p, "home"));
+  const awayPlayers = (lineupsAway?.players ?? []).map((p) => buildPlayer(p, "away"));
 
   const homeStats = buildTeamStats(raw.statistics, raw.shotmap, "home");
   const awayStats = buildTeamStats(raw.statistics, raw.shotmap, "away");

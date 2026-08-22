@@ -49,13 +49,6 @@ function shotMarker(cx, cy, outcome, teamColor) {
   return `<circle cx="${cx}" cy="${cy}" r="${style.r}" fill="${fill}" stroke="${strokeColor}" stroke-width="1.5" />`;
 }
 
-/**
- * Generates a shot map SVG for one match, plotting both teams' shots on a
- * shared attacking-third diagram (goal on the right).
- *
- * @param {Object} match - normalized match object (from normalize.js)
- * @param {Object} teamColors - { home: "#hexcolor", away: "#hexcolor" }
- */
 export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: "#a50044" }) {
   const width = 700;
   const height = 500;
@@ -63,8 +56,7 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
   const pitchW = width - padding * 2;
   const pitchH = height - padding * 2;
 
-  // Sofascore x = distance from goal (0-100+), y = width position (0-100)
-  const maxX = 40; // shots are almost always inside this range; clamp outliers
+  const maxX = 40;
   const toSvgX = (x) => padding + pitchW - (Math.min(x, maxX) / maxX) * pitchW;
   const toSvgY = (y) => padding + (y / 100) * pitchH;
 
@@ -84,8 +76,24 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
   const goalY1 = padding + pitchH * 0.4;
   const goalY2 = padding + pitchH * 0.6;
 
+  const outcomeLegend = [
+    { key: "goal", label: "Goal" },
+    { key: "save", label: "Saved" },
+    { key: "block", label: "Blocked" },
+    { key: "post", label: "Post" },
+    { key: "miss", label: "Missed" },
+  ]
+    .map((o, i) => {
+      const cx = width - 90;
+      const cy = 20 + i * 20;
+      const marker = shotMarker(cx, cy, o.key, "#dddddd");
+      return `${marker}<text x="${cx + 14}" y="${cy + 4}" fill="#ffffff" font-size="11" font-family="sans-serif">${o.label}</text>`;
+    })
+    .join("\n  ");
+
   return `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
   <rect x="0" y="0" width="${width}" height="${height}" fill="#1a5c2e" />
+  <text x="${padding}" y="20" fill="#ffffff" font-size="14" font-family="sans-serif" font-weight="bold">Shot Map — ${match.meta.homeTeam ?? "Home"} vs ${match.meta.awayTeam ?? "Away"}</text>
   <!-- Pitch outline (attacking third) -->
   <rect x="${padding}" y="${padding}" width="${pitchW}" height="${pitchH}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
   <!-- Penalty box -->
@@ -96,7 +104,9 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
   <line x1="${goalX}" y1="${goalY1}" x2="${goalX}" y2="${goalY2}" stroke="#ffffff" stroke-width="4" />
   <!-- Shots -->
   ${markers}
-  <!-- Legend -->
+  <!-- Outcome legend -->
+  ${outcomeLegend}
+  <!-- Team legend -->
   <circle cx="${padding}" cy="${height - 15}" r="6" fill="${teamColors.home}" />
   <text x="${padding + 12}" y="${height - 11}" fill="#ffffff" font-size="12" font-family="sans-serif">${match.meta.homeTeam ?? "Home"}</text>
   <circle cx="${padding + 130}" cy="${height - 15}" r="6" fill="${teamColors.away}" />
@@ -104,12 +114,6 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
 </svg>`;
 }
 
-/**
- * Generates a shot-timing SVG (substitute for an xG timeline, since
- * per-shot xG isn't exposed by this Sofascore endpoint). Plots each shot
- * as a dot on a 0-90(+) minute timeline, one row per team, goals shown
- * larger and gold.
- */
 export function generateShotTimingSVG(match, teamColors = { home: "#004d98", away: "#a50044" }) {
   const width = 800;
   const height = 220;
@@ -150,5 +154,40 @@ export function generateShotTimingSVG(match, teamColors = { home: "#004d98", awa
   <text x="10" y="${rowY.away + 4}" fill="#333" font-size="13" font-family="sans-serif">${match.meta.awayTeam ?? "Away"}</text>
   ${homeShots.map((s) => dot(s, "home")).join("\n  ")}
   ${awayShots.map((s) => dot(s, "away")).join("\n  ")}
+</svg>`;
+}
+
+export function generatePassCompletionChartSVG(match, barcaSide, minPasses = 15) {
+  const players = (match.players ?? [])
+    .filter((p) => p.team === barcaSide && p.passesAttempted >= minPasses)
+    .sort((a, b) => (b.passCompletionRate ?? 0) - (a.passCompletionRate ?? 0))
+    .slice(0, 12);
+
+  const width = 700;
+  const rowHeight = 32;
+  const height = 60 + players.length * rowHeight;
+  const labelW = 160;
+  const barMaxW = width - labelW - 90;
+  const barStartX = labelW;
+
+  const bars = players
+    .map((p, i) => {
+      const y = 50 + i * rowHeight;
+      const pct = (p.passCompletionRate ?? 0) * 100;
+      const barW = (pct / 100) * barMaxW;
+      const color = pct >= 90 ? "#2e7d32" : pct >= 75 ? "#f9a825" : "#c62828";
+
+      return `
+  <text x="${labelW - 8}" y="${y + 15}" fill="#333" font-size="12" font-family="sans-serif" text-anchor="end">${p.name}</text>
+  <rect x="${barStartX}" y="${y}" width="${barMaxW}" height="20" fill="#eee" rx="3" />
+  <rect x="${barStartX}" y="${y}" width="${barW}" height="20" fill="${color}" rx="3" />
+  <text x="${barStartX + barMaxW + 8}" y="${y + 15}" fill="#333" font-size="12" font-family="sans-serif">${pct.toFixed(0)}% (${p.passesCompleted}/${p.passesAttempted})</text>`;
+    })
+    .join("\n");
+
+  return `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff" />
+  <text x="${labelW}" y="24" fill="#111" font-size="14" font-family="sans-serif" font-weight="bold">Pass Completion by Player (min ${minPasses} attempts)</text>
+  ${bars}
 </svg>`;
 }
