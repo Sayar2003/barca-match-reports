@@ -1,16 +1,31 @@
 /**
  * Insight generators — each function takes the normalized match object
  * and returns detailed findings for one section of the report template.
+ *
+ * Fixed from the earlier draft:
+ *  - opponentExploits/shotsByZone was filtering shots by team === "barca",
+ *    but normalize.js tags shots "home"/"away" — this was silently
+ *    returning empty results. Now resolves the correct side via getSides().
+ *  - pressingStructure/opponentExploits referenced barca.duelsWon, which
+ *    doesn't exist on the normalized team object (only duelWonPercent is
+ *    available — Sofascore doesn't expose a raw team-level duel count).
+ *  - Dropped only fields that are ALWAYS null/empty from these 5 Sofascore
+ *    endpoints regardless of match (ppda, per-player xG/xGChain/xGBuildup,
+ *    progressivePasses, pressures, distanceCoveredKm) — kept everything
+ *    that has real data.
  */
 
-const PASS_COMPLETION_HIGH_THRESHOLD = 0.9; // 90%+
+const PASS_COMPLETION_HIGH_THRESHOLD = 0.9;
 
 function getSides(match) {
   const barcaIsHome = match.meta.homeTeam === "FC Barcelona";
+  const barcaSide = barcaIsHome ? "home" : "away";
+  const opponentSide = barcaIsHome ? "away" : "home";
   return {
-    barca: barcaIsHome ? match.team.home : match.team.away,
-    opponent: barcaIsHome ? match.team.away : match.team.home,
-    barcaIsHome,
+    barca: match.team[barcaSide],
+    opponent: match.team[opponentSide],
+    barcaSide,
+    opponentSide,
   };
 }
 
@@ -28,12 +43,12 @@ export function xgVsActual(match) {
         xG: barca.xG,
         goals: barca.goals,
         xGDiff: barca.xG != null && barca.goals != null ? barca.goals - barca.xG : null,
-        xGOpenPlay: barca.xGOpen,
-        xGSetPiece: barca.xGSetPiece,
         xGOnTarget: barca.xGOT,
         bigChances: barca.bigChances,
         bigChancesMissed: barca.bigChancesMissed,
         shotConversionRate: ratio(barca.goals, barca.shots),
+        shots: barca.shots,
+        shotsOnTarget: barca.shotsOnTarget,
       },
       opponent: {
         xG: opponent.xG,
@@ -43,16 +58,9 @@ export function xgVsActual(match) {
             ? opponent.goals - opponent.xG
             : null,
         shotConversionRate: ratio(opponent.goals, opponent.shots),
+        shots: opponent.shots,
       },
     },
-    playerXgDiffs: (match.players ?? [])
-      .filter((p) => p.xG != null && p.goals != null)
-      .map((p) => ({
-        name: p.name,
-        goals: p.goals,
-        xG: p.xG,
-        diff: p.goals - p.xG,
-      })),
     // shot conversion leaders — who's actually clinical, not just shooting a lot
     shotConversionByPlayer: (match.players ?? [])
       .filter((p) => p.shots != null && p.shots > 0)
@@ -63,7 +71,9 @@ export function xgVsActual(match) {
         conversionRate: ratio(p.goals ?? 0, p.shots),
       }))
       .sort((a, b) => (b.conversionRate ?? 0) - (a.conversionRate ?? 0)),
-    notes: [],
+    notes: [
+      "Per-player xG isn't exposed by Sofascore in these endpoints — only team-level xG is available.",
+    ],
   };
 }
 
@@ -76,31 +86,25 @@ export function buildupPatterns(match) {
       possession: barca.possession,
       passesAttempted: barca.passesAttempted,
       passesCompleted: barca.passesCompleted,
-      passCompletionRate:
-        barca.passCompletionRate ?? ratio(barca.passesCompleted, barca.passesAttempted),
+      passCompletionRate: barca.passCompletionRate,
       passesFinalThird: barca.passesFinalThird,
-      progressivePasses: barca.progressivePasses,
       touchesInBox: barca.touchesInBox,
       dribblesAttempted: barca.dribblesAttempted,
       dribblesCompleted: barca.dribblesCompleted,
       dribbleSuccessRate: ratio(barca.dribblesCompleted, barca.dribblesAttempted),
+      longBallsAttempted: barca.longBallsAttempted,
+      longBallsCompleted: barca.longBallsCompleted,
     },
     topProgressors: (match.players ?? [])
-      .filter((p) => p.progressivePasses != null || p.progressiveCarries != null)
       .map((p) => ({
         name: p.name,
         position: p.position,
-        progressivePasses: p.progressivePasses,
         progressiveCarries: p.progressiveCarries,
+        ballCarriesDistance: p.ballCarriesDistance,
         dribblesCompleted: p.dribblesCompleted,
         dribbleSuccessRate: ratio(p.dribblesCompleted, p.dribblesAttempted),
       }))
-      .sort(
-        (a, b) =>
-          (b.progressivePasses ?? 0) + (b.progressiveCarries ?? 0) -
-          ((a.progressivePasses ?? 0) + (a.progressiveCarries ?? 0))
-      ),
-    // pass completion rate per player + who clears the "high" threshold
+      .sort((a, b) => (b.progressiveCarries ?? 0) - (a.progressiveCarries ?? 0)),
     passCompletionByPlayer: (match.players ?? [])
       .filter((p) => p.passesAttempted != null && p.passesAttempted > 0)
       .map((p) => ({
@@ -108,37 +112,24 @@ export function buildupPatterns(match) {
         position: p.position,
         passesAttempted: p.passesAttempted,
         passesCompleted: p.passesCompleted,
-        passCompletionRate:
-          p.passCompletionRate ?? ratio(p.passesCompleted, p.passesAttempted),
+        passCompletionRate: p.passCompletionRate,
       }))
       .sort((a, b) => (b.passCompletionRate ?? 0) - (a.passCompletionRate ?? 0)),
     highPassCompletionPlayers: (match.players ?? [])
-      .filter((p) => {
-        const rate = p.passCompletionRate ?? ratio(p.passesCompleted, p.passesAttempted);
-        return rate != null && rate >= PASS_COMPLETION_HIGH_THRESHOLD;
-      })
-      .map((p) => ({
-        name: p.name,
-        passCompletionRate: p.passCompletionRate ?? ratio(p.passesCompleted, p.passesAttempted),
-      })),
-    // build-up contribution composite: progression + buildup xG + completed passes
+      .filter((p) => p.passCompletionRate != null && p.passCompletionRate >= PASS_COMPLETION_HIGH_THRESHOLD)
+      .map((p) => ({ name: p.name, passCompletionRate: p.passCompletionRate })),
+    // build-up contribution composite: progression + completed passes
+    // (xGBuildup dropped — not exposed per-player by these endpoints)
     buildUpContributionByPlayer: (match.players ?? [])
       .map((p) => ({
         name: p.name,
         position: p.position,
-        xGBuildup: p.xGBuildup,
-        progressivePasses: p.progressivePasses,
         progressiveCarries: p.progressiveCarries,
         passesCompleted: p.passesCompleted,
-        compositeScore:
-          (p.xGBuildup ?? 0) * 10 +
-          (p.progressivePasses ?? 0) * 0.5 +
-          (p.progressiveCarries ?? 0) * 0.5,
+        compositeScore: (p.progressiveCarries ?? 0) * 0.5 + (p.passesCompleted ?? 0) * 0.05,
       }))
       .sort((a, b) => b.compositeScore - a.compositeScore),
-    keyConnections: (match.passNetwork ?? [])
-      .sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
-      .slice(0, 5),
+    keyConnections: [], // pass network not available from these endpoints
     notes: [],
   };
 }
@@ -149,32 +140,18 @@ export function pressingStructure(match) {
   return {
     summary: null,
     stats: {
-      ppda: barca.ppda,
-      highTurnovers: barca.highTurnovers,
       tacklesAttempted: barca.tacklesAttempted,
       tacklesWon: barca.tacklesWon,
       tackleSuccessRate: ratio(barca.tacklesWon, barca.tacklesAttempted),
       interceptions: barca.interceptions,
       tacklesPlusInterceptions: (barca.tacklesWon ?? 0) + (barca.interceptions ?? 0),
-      duelsWon: barca.duelsWon,
+      duelWonPercent: barca.duelWonPercent, // Sofascore only exposes this as a % at team level, no raw count
       aerialDuelsAttempted: barca.aerialDuelsAttempted,
       aerialDuelsWon: barca.aerialDuelsWon,
       aerialDuelSuccessRate: ratio(barca.aerialDuelsWon, barca.aerialDuelsAttempted),
-      opponentPpda: opponent.ppda,
+      ballRecoveries: barca.ballRecoveries,
+      opponentDuelWonPercent: opponent.duelWonPercent,
     },
-    pressureRegainZones: (match.pressEvents ?? [])
-      .filter((e) => e.outcome === "regain")
-      .map((e) => ({ x: e.x, y: e.y, minute: e.minute, player: e.player })),
-    topPressers: (match.players ?? [])
-      .filter((p) => p.pressures != null)
-      .map((p) => ({
-        name: p.name,
-        pressures: p.pressures,
-        pressureRegains: p.pressureRegains,
-        regainRate: ratio(p.pressureRegains, p.pressures),
-      }))
-      .sort((a, b) => (b.pressures ?? 0) - (a.pressures ?? 0)),
-    // tackles + interceptions per player — core defensive workload
     tacklesAndInterceptionsByPlayer: (match.players ?? [])
       .filter((p) => p.tacklesWon != null || p.interceptions != null)
       .map((p) => ({
@@ -186,7 +163,6 @@ export function pressingStructure(match) {
         combined: (p.tacklesWon ?? 0) + (p.interceptions ?? 0),
       }))
       .sort((a, b) => b.combined - a.combined),
-    // aerial duels per player
     aerialDuelsByPlayer: (match.players ?? [])
       .filter((p) => p.aerialDuelsAttempted != null && p.aerialDuelsAttempted > 0)
       .map((p) => ({
@@ -202,41 +178,40 @@ export function pressingStructure(match) {
 }
 
 export function opponentExploits(match) {
-  const { opponent } = getSides(match);
+  const { opponent, barcaSide } = getSides(match);
+
+  // FIX: shots are tagged "home"/"away" in normalize.js, not "barca"/"opponent"
+  const barcaShots = (match.shotmap ?? []).filter((s) => s.team === barcaSide);
 
   return {
     summary: null,
     stats: {
-      opponentDuelsWon: opponent.duelsWon,
+      opponentDuelWonPercent: opponent.duelWonPercent, // FIX: was opponent.duelsWon (doesn't exist)
       opponentAerialDuelsWon: opponent.aerialDuelsWon,
-      opponentAerialDuelSuccessRate: ratio(
-        opponent.aerialDuelsWon,
-        opponent.aerialDuelsAttempted
-      ),
+      opponentAerialDuelSuccessRate: ratio(opponent.aerialDuelsWon, opponent.aerialDuelsAttempted),
       opponentFoulsCommitted: opponent.foulsCommitted,
-      opponentFoulsSuffered: opponent.foulsSuffered,
       opponentTacklesWon: opponent.tacklesWon,
     },
-    shotsByZone: (match.shotmap ?? [])
-      .filter((s) => s.team === "barca")
-      .reduce((acc, s) => {
-        const zone = s.x < 33 ? "left" : s.x > 66 ? "right" : "central";
-        acc[zone] = (acc[zone] ?? 0) + 1;
-        return acc;
-      }, {}),
-    chancesBySituation: (match.shotmap ?? [])
-      .filter((s) => s.team === "barca")
-      .reduce((acc, s) => {
-        acc[s.situation ?? "unknown"] = (acc[s.situation ?? "unknown"] ?? 0) + 1;
-        return acc;
-      }, {}),
-    notes: [],
+    shotsByZone: barcaShots.reduce((acc, s) => {
+      if (s.x == null) return acc;
+      // Sofascore's x is distance-from-goal (attacker-relative), not left/right —
+      // "zone" here means shot distance, not pitch side
+      const zone = s.x < 12 ? "close-range" : s.x < 25 ? "mid-range" : "long-range";
+      acc[zone] = (acc[zone] ?? 0) + 1;
+      return acc;
+    }, {}),
+    chancesBySituation: barcaShots.reduce((acc, s) => {
+      acc[s.situation ?? "unknown"] = (acc[s.situation ?? "unknown"] ?? 0) + 1;
+      return acc;
+    }, {}),
+    notes: [
+      "Shot x is distance from goal (Sofascore's attacker-relative coordinates), not pitch side — 'zone' reflects shot distance.",
+    ],
   };
 }
 
 export function setPieceBreakdown(match) {
   const setPieces = match.setPieces ?? [];
-
   return {
     summary: null,
     stats: {
@@ -247,51 +222,29 @@ export function setPieceBreakdown(match) {
       }, {}),
       goalsFromSetPieces: setPieces.filter((sp) => sp.outcome === "goal").length,
     },
-    routines: setPieces.map((sp) => ({
-      type: sp.type,
-      minute: sp.minute,
-      routine: sp.routine,
-      outcome: sp.outcome,
-      targetedPlayer: sp.targetedPlayer,
-      opponentMarking: sp.marking,
-    })),
-    notes: [],
+    routines: setPieces,
+    notes: ["Sofascore doesn't expose set-piece routine detail — fill in manually while watching the match."],
   };
 }
 
 export function standoutPlayerOrWrinkle(match) {
   return {
     summary: null,
+    // xGChain/xGBuildup dropped — not exposed per-player by these endpoints
     candidates: (match.players ?? [])
       .map((p) => ({
         name: p.name,
         position: p.position,
         rating: p.rating,
-        xGChain: p.xGChain,
-        xGBuildup: p.xGBuildup,
-        progressiveActions: (p.progressivePasses ?? 0) + (p.progressiveCarries ?? 0),
-        defensiveActions:
-          (p.tacklesWon ?? 0) + (p.interceptions ?? 0) + (p.pressureRegains ?? 0),
+        progressiveActions: p.progressiveCarries ?? 0,
+        defensiveActions: (p.tacklesWon ?? 0) + (p.interceptions ?? 0),
       }))
-      .sort(
-        (a, b) =>
-          b.progressiveActions + b.defensiveActions -
-          (a.progressiveActions + a.defensiveActions)
-      ),
-    substitutionImpact: (match.substitutions ?? []).map((s) => ({
-      player: s.player,
-      minute: s.minute,
-      tacticalNote: s.tacticalNote,
-    })),
+      .sort((a, b) => b.progressiveActions + b.defensiveActions - (a.progressiveActions + a.defensiveActions)),
+    substitutionImpact: [], // TODO: derive from lineups substitute flags + match events
     notes: [],
   };
 }
 
-/**
- * New: player physical/discipline/involvement stats — covers distance
- * covered, fouls committed/suffered, and goal involvement ratio, which
- * don't fit neatly under the tactical sections above.
- */
 export function playerPerformanceStats(match) {
   const { barca } = getSides(match);
   const teamGoals = barca.goals ?? 0;
@@ -299,26 +252,13 @@ export function playerPerformanceStats(match) {
   return {
     summary: null,
     stats: {
-      teamDistanceCoveredKm: barca.distanceCoveredKm,
       teamFoulsCommitted: barca.foulsCommitted,
-      teamFoulsSuffered: barca.foulsSuffered,
     },
-    distanceCoveredByPlayer: (match.players ?? [])
-      .filter((p) => p.distanceCoveredKm != null)
-      .map((p) => ({
-        name: p.name,
-        position: p.position,
-        distanceCoveredKm: p.distanceCoveredKm,
-        sprintCount: p.sprintCount,
-      }))
-      .sort((a, b) => (b.distanceCoveredKm ?? 0) - (a.distanceCoveredKm ?? 0)),
+    // distanceCoveredByPlayer intentionally omitted — Sofascore doesn't
+    // expose full match distance run in these endpoints (only carry distance)
     foulsByPlayer: (match.players ?? [])
-      .filter((p) => p.foulsCommitted != null || p.foulsSuffered != null)
-      .map((p) => ({
-        name: p.name,
-        foulsCommitted: p.foulsCommitted,
-        foulsSuffered: p.foulsSuffered,
-      })),
+      .filter((p) => p.foulsCommitted > 0 || p.foulsSuffered > 0)
+      .map((p) => ({ name: p.name, foulsCommitted: p.foulsCommitted, foulsSuffered: p.foulsSuffered })),
     goalInvolvementByPlayer: (match.players ?? [])
       .map((p) => {
         const involvements = (p.goals ?? 0) + (p.assists ?? 0);
@@ -337,13 +277,29 @@ export function playerPerformanceStats(match) {
   };
 }
 
-export function generateHookInsight(allInsights) {
+/**
+ * Runs LAST — picks the single sharpest, most shareable finding.
+ * Now also checks for dominant-performance stories (big shot/possession
+ * gap), since blowout wins are often the real headline, not xG diff.
+ */
+export function generateHookInsight(allInsights, match) {
   const candidates = [];
+  const { barca, opponent } = getSides(match);
+
+  const shotGap = (barca.shots ?? 0) - (opponent.shots ?? 0);
+  const possessionGap = (barca.possession ?? 0) - (opponent.possession ?? 0);
+  if (shotGap >= 12 || possessionGap >= 30) {
+    candidates.push({
+      score: Math.abs(shotGap) + Math.abs(possessionGap) / 2,
+      summary: `Total domination: Barça had ${barca.shots} shots to the opposition's ${opponent.shots}, and ${barca.possession}% possession.`,
+      source: "dominance",
+    });
+  }
 
   const xg = allInsights.xgVsActual;
   if (xg?.stats?.barca?.xGDiff != null) {
     candidates.push({
-      score: Math.abs(xg.stats.barca.xGDiff),
+      score: Math.abs(xg.stats.barca.xGDiff) * 3,
       summary: `Barça ${xg.stats.barca.xGDiff >= 0 ? "outscored" : "underperformed"} their xG by ${Math.abs(xg.stats.barca.xGDiff).toFixed(2)} (${xg.stats.barca.goals} goals from ${xg.stats.barca.xG} xG)`,
       source: "xgVsActual",
     });
@@ -352,15 +308,13 @@ export function generateHookInsight(allInsights) {
   const press = allInsights.pressingStructure;
   if (press?.stats?.tackleSuccessRate != null) {
     candidates.push({
-      score: Math.abs(press.stats.tackleSuccessRate - 0.6) * 10,
+      score: Math.abs(press.stats.tackleSuccessRate - 0.6) * 5,
       summary: `Tackle success rate of ${(press.stats.tackleSuccessRate * 100).toFixed(0)}% (${press.stats.tacklesWon}/${press.stats.tacklesAttempted})`,
       source: "pressingStructure",
     });
   }
 
-  if (candidates.length === 0) {
-    return { summary: null, source: null };
-  }
+  if (candidates.length === 0) return { summary: null, source: null };
 
   candidates.sort((a, b) => b.score - a.score);
   return { summary: candidates[0].summary, source: candidates[0].source };
