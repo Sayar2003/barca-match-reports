@@ -191,3 +191,57 @@ export function generatePassCompletionChartSVG(match, barcaSide, minPasses = 15)
   ${bars}
 </svg>`;
 }
+
+/**
+ * Player-focused shot map — our version of the "individual player pass
+ * map" visual, adapted to what Sofascore actually gives us. We don't
+ * have pass-by-pass coordinates, so instead of pass arrows this plots
+ * one player's own shots on the pitch (location, outcome, minute) —
+ * still gives a single-player spotlight the way that visual does.
+ *
+ * @param {Object} match - normalized match object
+ * @param {string} playerName - exact player name to spotlight
+ */
+export function generatePlayerShotMapSVG(match, playerName) {
+  const width = 700;
+  const height = 500;
+  const padding = 40;
+  const pitchW = width - padding * 2;
+  const pitchH = height - padding * 2;
+  const maxX = 40;
+
+  const toSvgX = (x) => padding + pitchW - (Math.min(x, maxX) / maxX) * pitchW;
+  const toSvgY = (y) => padding + (y / 100) * pitchH;
+
+  const playerShots = (match.shotmap ?? []).filter((s) => s.player === playerName);
+  const playerData = (match.players ?? []).find((p) => p.name === playerName);
+
+  const markers = playerShots
+    .filter((s) => s.x != null && s.y != null)
+    .map((s) => {
+      const cx = toSvgX(s.x);
+      const cy = toSvgY(s.y);
+      const marker = shotMarker(cx, cy, s.outcome, "#f5c518");
+      const label = `<text x="${cx}" y="${cy - 12}" fill="#ffffff" font-size="9" font-family="sans-serif" text-anchor="middle">${s.minute}'</text>`;
+      return marker + label;
+    })
+    .join("\n    ");
+
+  const statsLine = playerData
+    ? `${playerData.shots ?? 0} shots · ${playerData.goals ?? 0} goal(s) · ${playerData.passCompletionRate != null ? (playerData.passCompletionRate * 100).toFixed(0) + "% pass completion" : "N/A passing"}`
+    : "";
+
+  const goalX = padding + pitchW;
+  const goalY1 = padding + pitchH * 0.4;
+  const goalY2 = padding + pitchH * 0.6;
+
+  return `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="${width}" height="${height}" fill="#1a5c2e" />
+  <text x="${padding}" y="20" fill="#ffffff" font-size="14" font-family="sans-serif" font-weight="bold">${playerName} — Shot Locations</text>
+  <text x="${padding}" y="38" fill="#ffffffcc" font-size="11" font-family="sans-serif">${statsLine}</text>
+  <rect x="${padding}" y="${padding + 20}" width="${pitchW}" height="${pitchH - 20}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <rect x="${padding + pitchW * 0.65}" y="${padding + pitchH * 0.2 + 10}" width="${pitchW * 0.35}" height="${pitchH * 0.6}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <line x1="${goalX}" y1="${goalY1}" x2="${goalX}" y2="${goalY2}" stroke="#ffffff" stroke-width="4" />
+  ${markers}
+</svg>`;
+}

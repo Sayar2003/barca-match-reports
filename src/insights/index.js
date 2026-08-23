@@ -9,6 +9,9 @@
  *  - pressingStructure/opponentExploits referenced barca.duelsWon, which
  *    doesn't exist on the normalized team object (only duelWonPercent is
  *    available — Sofascore doesn't expose a raw team-level duel count).
+ *  - buildupPatterns, pressingStructure, standoutPlayerOrWrinkle, and
+ *    playerPerformanceStats were pulling player-level breakdowns from
+ *    BOTH teams instead of just Barça — now filtered to barcaSide only.
  *  - Dropped only fields that are ALWAYS null/empty from these 5 Sofascore
  *    endpoints regardless of match (ppda, per-player xG/xGChain/xGBuildup,
  *    progressivePasses, pressures, distanceCoveredKm) — kept everything
@@ -61,11 +64,11 @@ export function xgVsActual(match) {
         shots: opponent.shots,
       },
     },
-    // shot conversion leaders — who's actually clinical, not just shooting a lot
     shotConversionByPlayer: (match.players ?? [])
       .filter((p) => p.shots != null && p.shots > 0)
       .map((p) => ({
         name: p.name,
+        team: p.team,
         shots: p.shots,
         goals: p.goals ?? 0,
         conversionRate: ratio(p.goals ?? 0, p.shots),
@@ -78,7 +81,8 @@ export function xgVsActual(match) {
 }
 
 export function buildupPatterns(match) {
-  const { barca } = getSides(match);
+  const { barca, barcaSide } = getSides(match);
+  const barcaPlayers = (match.players ?? []).filter((p) => p.team === barcaSide);
 
   return {
     summary: null,
@@ -95,7 +99,7 @@ export function buildupPatterns(match) {
       longBallsAttempted: barca.longBallsAttempted,
       longBallsCompleted: barca.longBallsCompleted,
     },
-    topProgressors: (match.players ?? [])
+    topProgressors: barcaPlayers
       .map((p) => ({
         name: p.name,
         position: p.position,
@@ -105,7 +109,7 @@ export function buildupPatterns(match) {
         dribbleSuccessRate: ratio(p.dribblesCompleted, p.dribblesAttempted),
       }))
       .sort((a, b) => (b.progressiveCarries ?? 0) - (a.progressiveCarries ?? 0)),
-    passCompletionByPlayer: (match.players ?? [])
+    passCompletionByPlayer: barcaPlayers
       .filter((p) => p.passesAttempted != null && p.passesAttempted > 0)
       .map((p) => ({
         name: p.name,
@@ -115,12 +119,10 @@ export function buildupPatterns(match) {
         passCompletionRate: p.passCompletionRate,
       }))
       .sort((a, b) => (b.passCompletionRate ?? 0) - (a.passCompletionRate ?? 0)),
-    highPassCompletionPlayers: (match.players ?? [])
+    highPassCompletionPlayers: barcaPlayers
       .filter((p) => p.passCompletionRate != null && p.passCompletionRate >= PASS_COMPLETION_HIGH_THRESHOLD)
       .map((p) => ({ name: p.name, passCompletionRate: p.passCompletionRate })),
-    // build-up contribution composite: progression + completed passes
-    // (xGBuildup dropped — not exposed per-player by these endpoints)
-    buildUpContributionByPlayer: (match.players ?? [])
+    buildUpContributionByPlayer: barcaPlayers
       .map((p) => ({
         name: p.name,
         position: p.position,
@@ -129,13 +131,14 @@ export function buildupPatterns(match) {
         compositeScore: (p.progressiveCarries ?? 0) * 0.5 + (p.passesCompleted ?? 0) * 0.05,
       }))
       .sort((a, b) => b.compositeScore - a.compositeScore),
-    keyConnections: [], // pass network not available from these endpoints
+    keyConnections: [],
     notes: [],
   };
 }
 
 export function pressingStructure(match) {
-  const { barca, opponent } = getSides(match);
+  const { barca, opponent, barcaSide } = getSides(match);
+  const barcaPlayers = (match.players ?? []).filter((p) => p.team === barcaSide);
 
   return {
     summary: null,
@@ -145,14 +148,14 @@ export function pressingStructure(match) {
       tackleSuccessRate: ratio(barca.tacklesWon, barca.tacklesAttempted),
       interceptions: barca.interceptions,
       tacklesPlusInterceptions: (barca.tacklesWon ?? 0) + (barca.interceptions ?? 0),
-      duelWonPercent: barca.duelWonPercent, // Sofascore only exposes this as a % at team level, no raw count
+      duelWonPercent: barca.duelWonPercent,
       aerialDuelsAttempted: barca.aerialDuelsAttempted,
       aerialDuelsWon: barca.aerialDuelsWon,
       aerialDuelSuccessRate: ratio(barca.aerialDuelsWon, barca.aerialDuelsAttempted),
       ballRecoveries: barca.ballRecoveries,
       opponentDuelWonPercent: opponent.duelWonPercent,
     },
-    tacklesAndInterceptionsByPlayer: (match.players ?? [])
+    tacklesAndInterceptionsByPlayer: barcaPlayers
       .filter((p) => p.tacklesWon != null || p.interceptions != null)
       .map((p) => ({
         name: p.name,
@@ -163,7 +166,7 @@ export function pressingStructure(match) {
         combined: (p.tacklesWon ?? 0) + (p.interceptions ?? 0),
       }))
       .sort((a, b) => b.combined - a.combined),
-    aerialDuelsByPlayer: (match.players ?? [])
+    aerialDuelsByPlayer: barcaPlayers
       .filter((p) => p.aerialDuelsAttempted != null && p.aerialDuelsAttempted > 0)
       .map((p) => ({
         name: p.name,
@@ -179,14 +182,12 @@ export function pressingStructure(match) {
 
 export function opponentExploits(match) {
   const { opponent, barcaSide } = getSides(match);
-
-  // FIX: shots are tagged "home"/"away" in normalize.js, not "barca"/"opponent"
   const barcaShots = (match.shotmap ?? []).filter((s) => s.team === barcaSide);
 
   return {
     summary: null,
     stats: {
-      opponentDuelWonPercent: opponent.duelWonPercent, // FIX: was opponent.duelsWon (doesn't exist)
+      opponentDuelWonPercent: opponent.duelWonPercent,
       opponentAerialDuelsWon: opponent.aerialDuelsWon,
       opponentAerialDuelSuccessRate: ratio(opponent.aerialDuelsWon, opponent.aerialDuelsAttempted),
       opponentFoulsCommitted: opponent.foulsCommitted,
@@ -194,8 +195,6 @@ export function opponentExploits(match) {
     },
     shotsByZone: barcaShots.reduce((acc, s) => {
       if (s.x == null) return acc;
-      // Sofascore's x is distance-from-goal (attacker-relative), not left/right —
-      // "zone" here means shot distance, not pitch side
       const zone = s.x < 12 ? "close-range" : s.x < 25 ? "mid-range" : "long-range";
       acc[zone] = (acc[zone] ?? 0) + 1;
       return acc;
@@ -228,10 +227,12 @@ export function setPieceBreakdown(match) {
 }
 
 export function standoutPlayerOrWrinkle(match) {
+  const { barcaSide } = getSides(match);
+  const barcaPlayers = (match.players ?? []).filter((p) => p.team === barcaSide);
+
   return {
     summary: null,
-    // xGChain/xGBuildup dropped — not exposed per-player by these endpoints
-    candidates: (match.players ?? [])
+    candidates: barcaPlayers
       .map((p) => ({
         name: p.name,
         position: p.position,
@@ -240,13 +241,14 @@ export function standoutPlayerOrWrinkle(match) {
         defensiveActions: (p.tacklesWon ?? 0) + (p.interceptions ?? 0),
       }))
       .sort((a, b) => b.progressiveActions + b.defensiveActions - (a.progressiveActions + a.defensiveActions)),
-    substitutionImpact: [], // TODO: derive from lineups substitute flags + match events
+    substitutionImpact: [],
     notes: [],
   };
 }
 
 export function playerPerformanceStats(match) {
-  const { barca } = getSides(match);
+  const { barca, barcaSide } = getSides(match);
+  const barcaPlayers = (match.players ?? []).filter((p) => p.team === barcaSide);
   const teamGoals = barca.goals ?? 0;
 
   return {
@@ -254,12 +256,10 @@ export function playerPerformanceStats(match) {
     stats: {
       teamFoulsCommitted: barca.foulsCommitted,
     },
-    // distanceCoveredByPlayer intentionally omitted — Sofascore doesn't
-    // expose full match distance run in these endpoints (only carry distance)
-    foulsByPlayer: (match.players ?? [])
+    foulsByPlayer: barcaPlayers
       .filter((p) => p.foulsCommitted > 0 || p.foulsSuffered > 0)
       .map((p) => ({ name: p.name, foulsCommitted: p.foulsCommitted, foulsSuffered: p.foulsSuffered })),
-    goalInvolvementByPlayer: (match.players ?? [])
+    goalInvolvementByPlayer: barcaPlayers
       .map((p) => {
         const involvements = (p.goals ?? 0) + (p.assists ?? 0);
         return {
@@ -277,11 +277,6 @@ export function playerPerformanceStats(match) {
   };
 }
 
-/**
- * Runs LAST — picks the single sharpest, most shareable finding.
- * Now also checks for dominant-performance stories (big shot/possession
- * gap), since blowout wins are often the real headline, not xG diff.
- */
 export function generateHookInsight(allInsights, match) {
   const candidates = [];
   const { barca, opponent } = getSides(match);
@@ -318,4 +313,54 @@ export function generateHookInsight(allInsights, match) {
 
   candidates.sort((a, b) => b.score - a.score);
   return { summary: candidates[0].summary, source: candidates[0].source };
+}
+
+export function generateQuickFacts(match, allInsights) {
+  const facts = [];
+  const { barca, opponent, barcaSide } = getSides(match);
+
+  if (barca.shots != null && opponent.shots != null) {
+    facts.push(`Barça out-shot the opposition ${barca.shots}-${opponent.shots}.`);
+  }
+
+  if (barca.possession != null) {
+    facts.push(`Barça controlled ${barca.possession}% of the ball.`);
+  }
+
+  const xg = allInsights.xgVsActual;
+  if (xg?.stats?.barca?.xGDiff != null) {
+    const diff = xg.stats.barca.xGDiff;
+    facts.push(
+      diff >= 0.5
+        ? `Barça's finishing was clinical — ${diff.toFixed(2)} goals above their expected total.`
+        : diff <= -0.5
+        ? `Barça left chances behind, scoring ${Math.abs(diff).toFixed(2)} goals fewer than their xG suggested.`
+        : `Barça's output matched their underlying chances closely (xG diff: ${diff.toFixed(2)}).`
+    );
+  }
+
+  const topConversion = xg?.shotConversionByPlayer?.find((p) => p.team === barcaSide);
+  if (topConversion && topConversion.goals > 0) {
+    facts.push(
+      `${topConversion.name} was clinical in front of goal — ${topConversion.goals} goal(s) from ${topConversion.shots} shot(s).`
+    );
+  }
+
+  const pressing = allInsights.pressingStructure;
+  const topDefender = pressing?.tacklesAndInterceptionsByPlayer?.[0];
+  if (topDefender && topDefender.combined > 0) {
+    facts.push(
+      `${topDefender.name} led the defensive effort with ${topDefender.combined} combined tackles and interceptions.`
+    );
+  }
+
+  const goalInvolvements = allInsights.playerPerformanceStats?.goalInvolvementByPlayer;
+  const topInvolvement = goalInvolvements?.[0];
+  if (topInvolvement && topInvolvement.goalInvolvementRatio >= 0.4) {
+    facts.push(
+      `${topInvolvement.name} was directly involved in ${(topInvolvement.goalInvolvementRatio * 100).toFixed(0)}% of Barça's goals (${topInvolvement.goals}G, ${topInvolvement.assists}A).`
+    );
+  }
+
+  return facts.slice(0, 6);
 }
