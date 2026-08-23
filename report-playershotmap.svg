@@ -1,0 +1,11 @@
+<svg viewBox="0 0 700 500" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="700" height="500" fill="#1a5c2e" />
+  <text x="40" y="20" fill="#ffffff" font-size="14" font-family="sans-serif" font-weight="bold">Lamine Yamal — Shot Locations</text>
+  <text x="40" y="38" fill="#ffffffcc" font-size="11" font-family="sans-serif">3 shots · 1 goal(s) · 94% pass completion</text>
+  <rect x="40" y="60" width="620" height="400" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <rect x="443" y="134" width="217" height="252" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <line x1="660" y1="208" x2="660" y2="292" stroke="#ffffff" stroke-width="4" />
+  <circle cx="362.40000000000003" cy="271.42" r="5" fill="none" stroke="#f5c518" stroke-width="1.5" /><text x="362.40000000000003" y="259.42" fill="#ffffff" font-size="9" font-family="sans-serif" text-anchor="middle">90'</text>
+    <polygon points="481.75,242 483.8660269082529,247.0875388202502 489.35845213036123,247.52786404500043 485.1738034586626,251.1124611797498 486.45228201833976,256.4721359549996 481.75,253.6 477.04771798166024,256.4721359549996 478.3261965413374,251.1124611797498 474.14154786963877,247.52786404500043 479.6339730917471,247.0875388202502" fill="#f5c518" stroke="#8a6d00" stroke-width="1.5" /><text x="481.75" y="238" fill="#ffffff" font-size="9" font-family="sans-serif" text-anchor="middle">81'</text>
+    <circle cx="368.59999999999997" cy="252.94" r="5" fill="none" stroke="#f5c518" stroke-width="1.5" /><text x="368.59999999999997" y="240.94" fill="#ffffff" font-size="9" font-family="sans-serif" text-anchor="middle">78'</text>
+</svg>
