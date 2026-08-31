@@ -16,6 +16,7 @@ export async function renderReportToJPG(html, outputPath, width = 1080) {
 
   try {
     const page = await browser.newPage();
+    await page.setExtraHTTPHeaders({ Referer: "https://www.sofascore.com/" });
     await page.setViewport({ width, height: 1000 }); // height auto-adjusts below
     await page.setContent(html, { waitUntil: "networkidle0" });
 

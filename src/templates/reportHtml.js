@@ -4,19 +4,19 @@
  * This gets screenshotted to JPG via Puppeteer (see render/renderReportImage.js)
  * for posting to X/Instagram — one shareable image, no separate chart files.
  *
- * Takes the raw insight objects directly (not the formatted report.js
- * text output) so stat numbers come straight from the source data —
- * no fragile regex-parsing of pre-formatted strings.
+ * v2: minimalist polish — bolded key values, team crests (via Sofascore's
+ * own team image endpoint), tighter spacing, reduced color palette.
  */
 
 const BARCA_BLUE = "#004d98";
-const BARCA_RED = "#a50044";
 const BARCA_GOLD = "#edbb00";
+const INK = "#14171a";
+const MUTED = "#6b7280";
 
 function escapeHtml(str) {
   if (str == null) return "";
-  return String(str).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  return String(str).replace(/[&<>"]/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
   }[c]));
 }
 
@@ -24,8 +24,22 @@ function fmtPct(value, decimals = 0) {
   return value == null ? "—" : `${value.toFixed(decimals)}%`;
 }
 
-function fmtNum(value, decimals = 2) {
-  return value == null ? "—" : Number.isInteger(value) ? String(value) : value.toFixed(decimals);
+function crestUrl(teamId) {
+  return teamId ? `https://api.sofascore.com/api/v1/team/${teamId}/image` : null;
+}
+
+/**
+ * Bolds the leading "Name:" token and any standalone numbers/percentages
+ * in a plain-text fact/performer line, so key values stand out without
+ * requiring the insights layer to know about HTML.
+ */
+function highlightLine(line) {
+  const escaped = escapeHtml(line);
+  // Bold a leading "Player Name:" or "Player Name —" prefix
+  let result = escaped.replace(/^([^:—]+)([:—])/, "<strong>$1</strong>$2");
+  // Bold standalone numbers, percentages, and fractions like 25/38
+  result = result.replace(/(\d+(\.\d+)?%|\d+\/\d+|\d+(\.\d+)?)/g, '<span class="hl-num">$1</span>');
+  return result;
 }
 
 function statCard(label, value) {
@@ -44,21 +58,20 @@ function sectionBlock(title, statCardsHtml, chartSvg, performerLines) {
       ${chartSvg ? `<div class="chart-wrap">${chartSvg}</div>` : ""}
       ${performerLines && performerLines.length > 0 ? `
         <div class="performers">
-          ${performerLines.map((l) => `<div class="performer-line">${escapeHtml(l)}</div>`).join("")}
+          ${performerLines.map((l) => `<div class="performer-line">${highlightLine(l)}</div>`).join("")}
         </div>` : ""}
     </div>`;
 }
 
 /**
- * @param {Object} match - normalized match object
+ * @param {Object} match - normalized match object (now includes
+ *   meta.homeTeamId / meta.awayTeamId for crest images)
  * @param {Object} data - { xg, buildup, pressing, perf, hook, quickFacts }
- *   (the raw outputs of each insights/index.js function)
  * @param {Object} charts - { shotMap, passCompletion, playerShotMap } raw SVG strings
  */
 export function generateReportHTML(match, data, charts) {
   const { xg, buildup, pressing, perf, hook, quickFacts } = data;
   const barcaIsHome = match.meta.homeTeam === "FC Barcelona";
-  const opponentName = barcaIsHome ? match.meta.awayTeam : match.meta.homeTeam;
   const barcaSide = barcaIsHome ? "home" : "away";
 
   const xgTopPerformers = xg.shotConversionByPlayer
@@ -79,160 +92,180 @@ export function generateReportHTML(match, data, charts) {
     .slice(0, 5)
     .map((p) => `${p.name}: ${p.goals}G ${p.assists}A (${fmtPct((p.goalInvolvementRatio ?? 0) * 100)} of goals)`);
 
+  const homeCrest = crestUrl(match.meta.homeTeamId);
+  const awayCrest = crestUrl(match.meta.awayTeamId);
+
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    background: #ffffff;
+  }
   body {
     width: 1080px;
-    font-family: 'Segoe UI', Arial, sans-serif;
-    background: #f4f4f2;
-    color: #1a1a1a;
+    font-family: -apple-system, 'Segoe UI', Arial, sans-serif;
+    background: #ffffff;
+    color: ${INK};
   }
   .header {
-    background: linear-gradient(135deg, ${BARCA_BLUE} 0%, ${BARCA_RED} 100%);
+    background: ${BARCA_BLUE};
     color: white;
-    padding: 40px 50px 32px;
+    padding: 44px 56px 36px;
   }
   .header-top {
-    font-size: 15px;
-    letter-spacing: 2px;
+    font-size: 13px;
+    letter-spacing: 3px;
     text-transform: uppercase;
-    opacity: 0.85;
-    margin-bottom: 12px;
+    opacity: 0.65;
+    margin-bottom: 20px;
     text-align: center;
+    font-weight: 600;
   }
   .score-row {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 28px;
+    gap: 24px;
   }
-  .team-name { font-size: 26px; font-weight: 600; max-width: 300px; text-align: center; }
-  .score { font-size: 54px; font-weight: 800; }
-  .dash { font-size: 38px; opacity: 0.7; }
+  .crest { width: 56px; height: 56px; object-fit: contain; margin: 0 4px; }
+  .team-name { font-size: 24px; font-weight: 600; max-width: 260px; text-align: center; margin: 0 4px; }
+  .score { font-size: 52px; font-weight: 800; letter-spacing: -1px; margin: 0 4px; }
+  .dash { font-size: 32px; opacity: 0.5; font-weight: 300; margin: 0 4px; }
   .motm {
     text-align: center;
-    margin-top: 16px;
-    font-size: 16px;
-    opacity: 0.9;
+    margin-top: 20px;
+    font-size: 15px;
+    opacity: 0.85;
   }
+  .motm strong { font-weight: 700; opacity: 1; }
   .hook-banner {
     background: ${BARCA_GOLD};
-    color: #3a2c00;
-    padding: 20px 50px;
+    color: #2b2100;
+    padding: 22px 56px;
     font-size: 19px;
-    font-weight: 600;
+    font-weight: 700;
     text-align: center;
     line-height: 1.4;
   }
   .quick-facts {
-    background: white;
-    padding: 28px 50px;
-    border-bottom: 1px solid #e0e0e0;
+    background: #fafafa;
+    padding: 32px 56px;
+    border-bottom: 1px solid #ececec;
   }
   .quick-facts-title {
-    font-size: 13px;
-    letter-spacing: 1.5px;
+    font-size: 12px;
+    letter-spacing: 2px;
     text-transform: uppercase;
-    color: #888;
-    margin-bottom: 14px;
+    color: ${MUTED};
+    margin-bottom: 16px;
     font-weight: 700;
   }
   .fact-line {
     font-size: 17px;
-    padding: 8px 0 8px 24px;
+    padding: 9px 0 9px 22px;
     position: relative;
-    line-height: 1.4;
+    line-height: 1.45;
   }
   .fact-line::before {
-    content: "\\25AA";
+    content: "";
     position: absolute;
     left: 0;
-    color: ${BARCA_RED};
+    top: 17px;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: ${BARCA_GOLD};
   }
+  .hl-num { font-weight: 800; color: ${BARCA_BLUE}; }
+  .fact-line strong { font-weight: 700; }
   .section {
     background: white;
-    padding: 32px 50px;
-    border-bottom: 1px solid #e0e0e0;
+    padding: 36px 56px;
+    border-bottom: 1px solid #ececec;
   }
   .section-title {
-    font-size: 22px;
+    font-size: 13px;
     font-weight: 700;
-    color: ${BARCA_BLUE};
-    margin-bottom: 20px;
-    padding-bottom: 10px;
-    border-bottom: 3px solid ${BARCA_GOLD};
-    display: inline-block;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: ${MUTED};
+    margin-bottom: 22px;
   }
   .stat-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 14px;
-    margin-bottom: 20px;
+    gap: 2px;
+    background: #ececec;
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 24px;
   }
   .stat-card {
-    background: #f4f4f2;
-    border-radius: 10px;
-    padding: 16px 12px;
+    background: white;
+    padding: 20px 12px;
     text-align: center;
   }
   .stat-value {
-    font-size: 26px;
+    font-size: 30px;
     font-weight: 800;
-    color: ${BARCA_BLUE};
+    color: ${INK};
+    letter-spacing: -0.5px;
   }
   .stat-label {
-    font-size: 12px;
-    color: #666;
-    margin-top: 4px;
+    font-size: 11px;
+    color: ${MUTED};
+    margin-top: 6px;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 1px;
+    font-weight: 600;
   }
   .chart-wrap {
     display: flex;
     justify-content: center;
-    margin: 16px 0;
+    margin: 20px 0;
   }
   .chart-wrap svg {
     max-width: 100%;
     height: auto;
-    border-radius: 10px;
+    border-radius: 12px;
   }
   .performers {
-    background: #f4f4f2;
-    border-radius: 10px;
-    padding: 16px 20px;
-    margin-top: 16px;
+    margin-top: 8px;
   }
   .performer-line {
     font-size: 15px;
-    padding: 5px 0;
+    padding: 10px 0;
     color: #333;
+    border-top: 1px solid #f0f0f0;
   }
+  .performer-line:first-child { border-top: none; }
   .footer {
-    background: #1a1a1a;
-    color: #999;
-    padding: 20px 50px;
-    font-size: 13px;
+    background: ${INK};
+    color: #888;
+    padding: 22px 56px;
+    font-size: 12px;
     text-align: center;
+    letter-spacing: 0.5px;
   }
 </style>
 </head>
 <body>
 
   <div class="header">
-    <div class="header-top">Match report</div>
+    <div class="header-top">Match Report</div>
     <div class="score-row">
+      ${homeCrest ? `<img class="crest" src="${homeCrest}" alt="" />` : ""}
       <div class="team-name">${escapeHtml(match.meta.homeTeam)}</div>
       <div class="score">${match.meta.score?.home ?? "?"}</div>
-      <div class="dash">-</div>
+      <div class="dash">–</div>
       <div class="score">${match.meta.score?.away ?? "?"}</div>
       <div class="team-name">${escapeHtml(match.meta.awayTeam)}</div>
+      ${awayCrest ? `<img class="crest" src="${awayCrest}" alt="" />` : ""}
     </div>
-    ${match.meta.manOfTheMatch ? `<div class="motm">Player of the Match: ${escapeHtml(match.meta.manOfTheMatch)}</div>` : ""}
+    ${match.meta.manOfTheMatch ? `<div class="motm">Player of the Match: <strong>${escapeHtml(match.meta.manOfTheMatch)}</strong></div>` : ""}
   </div>
 
   ${hook?.summary ? `<div class="hook-banner">${escapeHtml(hook.summary)}</div>` : ""}
@@ -240,12 +273,12 @@ export function generateReportHTML(match, data, charts) {
   ${quickFacts.length > 0 ? `
   <div class="quick-facts">
     <div class="quick-facts-title">Quick Facts</div>
-    ${quickFacts.map((f) => `<div class="fact-line">${escapeHtml(f)}</div>`).join("")}
+    ${quickFacts.map((f) => `<div class="fact-line">${highlightLine(f)}</div>`).join("")}
   </div>` : ""}
 
   ${sectionBlock(
     "xG vs Actual",
-    statCard("xG", fmtNum(xg.stats.barca.xG)) +
+    statCard("xG", xg.stats.barca.xG != null ? xg.stats.barca.xG.toFixed(2) : "—") +
     statCard("Shots", xg.stats.barca.shots ?? "—") +
     statCard("On target", xg.stats.barca.shotsOnTarget ?? "—") +
     statCard("Big chances", xg.stats.barca.bigChances ?? "—"),
@@ -280,7 +313,7 @@ export function generateReportHTML(match, data, charts) {
     goalTopPerformers
   )}
 
-  <div class="footer">Stats via Sofascore</div>
+  <div class="footer">Data via Sofascore</div>
 
 </body>
 </html>`;

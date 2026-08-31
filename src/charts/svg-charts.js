@@ -49,16 +49,25 @@ function shotMarker(cx, cy, outcome, teamColor) {
   return `<circle cx="${cx}" cy="${cy}" r="${style.r}" fill="${fill}" stroke="${strokeColor}" stroke-width="1.5" />`;
 }
 
-export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: "#a50044" }) {
+/**
+ * Generates a shot map SVG for one match, plotting both teams' shots on a
+ * shared attacking-third diagram (goal on the right).
+ *
+ * @param {Object} match - normalized match object (from normalize.js)
+ * @param {Object} teamColors - { home: "#hexcolor", away: "#hexcolor" }
+ */
+export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: "#a50044" }, showTitle = true) {
   const width = 700;
-  const height = 500;
+  const topPadding = showTitle ? 40 : 16;
+  const height = showTitle ? 500 : 476;
   const padding = 40;
   const pitchW = width - padding * 2;
-  const pitchH = height - padding * 2;
+  const pitchH = height - topPadding - 40; // 40px bottom margin for legend
 
-  const maxX = 40;
+  // Sofascore x = distance from goal (0-100+), y = width position (0-100)
+  const maxX = 40; // shots are almost always inside this range; clamp outliers
   const toSvgX = (x) => padding + pitchW - (Math.min(x, maxX) / maxX) * pitchW;
-  const toSvgY = (y) => padding + (y / 100) * pitchH;
+  const toSvgY = (y) => topPadding + (y / 100) * pitchH;
 
   const shots = match.shotmap ?? [];
 
@@ -73,9 +82,10 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
     .join("\n    ");
 
   const goalX = padding + pitchW;
-  const goalY1 = padding + pitchH * 0.4;
-  const goalY2 = padding + pitchH * 0.6;
+  const goalY1 = topPadding + pitchH * 0.4;
+  const goalY2 = topPadding + pitchH * 0.6;
 
+  const legendTop = showTitle ? 20 : 12;
   const outcomeLegend = [
     { key: "goal", label: "Goal" },
     { key: "save", label: "Saved" },
@@ -85,7 +95,7 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
   ]
     .map((o, i) => {
       const cx = width - 90;
-      const cy = 20 + i * 20;
+      const cy = legendTop + i * 20;
       const marker = shotMarker(cx, cy, o.key, "#dddddd");
       return `${marker}<text x="${cx + 14}" y="${cy + 4}" fill="#ffffff" font-size="11" font-family="sans-serif">${o.label}</text>`;
     })
@@ -93,13 +103,13 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
 
   return `<svg viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
   <rect x="0" y="0" width="${width}" height="${height}" fill="#1a5c2e" />
-  <text x="${padding}" y="20" fill="#ffffff" font-size="14" font-family="sans-serif" font-weight="bold">Shot Map — ${match.meta.homeTeam ?? "Home"} vs ${match.meta.awayTeam ?? "Away"}</text>
+  ${showTitle ? `<text x="${padding}" y="20" fill="#ffffff" font-size="14" font-family="sans-serif" font-weight="bold">Shot Map — ${match.meta.homeTeam ?? "Home"} vs ${match.meta.awayTeam ?? "Away"}</text>` : ""}
   <!-- Pitch outline (attacking third) -->
-  <rect x="${padding}" y="${padding}" width="${pitchW}" height="${pitchH}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <rect x="${padding}" y="${topPadding}" width="${pitchW}" height="${pitchH}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
   <!-- Penalty box -->
-  <rect x="${padding + pitchW * 0.65}" y="${padding + pitchH * 0.2}" width="${pitchW * 0.35}" height="${pitchH * 0.6}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <rect x="${padding + pitchW * 0.65}" y="${topPadding + pitchH * 0.2}" width="${pitchW * 0.35}" height="${pitchH * 0.6}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
   <!-- Six-yard box -->
-  <rect x="${padding + pitchW * 0.87}" y="${padding + pitchH * 0.36}" width="${pitchW * 0.13}" height="${pitchH * 0.28}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
+  <rect x="${padding + pitchW * 0.87}" y="${topPadding + pitchH * 0.36}" width="${pitchW * 0.13}" height="${pitchH * 0.28}" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2" />
   <!-- Goal -->
   <line x1="${goalX}" y1="${goalY1}" x2="${goalX}" y2="${goalY2}" stroke="#ffffff" stroke-width="4" />
   <!-- Shots -->
@@ -114,6 +124,12 @@ export function generateShotMapSVG(match, teamColors = { home: "#004d98", away: 
 </svg>`;
 }
 
+/**
+ * Generates a shot-timing SVG (substitute for an xG timeline, since
+ * per-shot xG isn't exposed by this Sofascore endpoint). Plots each shot
+ * as a dot on a 0-90(+) minute timeline, one row per team, goals shown
+ * larger and gold.
+ */
 export function generateShotTimingSVG(match, teamColors = { home: "#004d98", away: "#a50044" }) {
   const width = 800;
   const height = 220;
@@ -157,11 +173,21 @@ export function generateShotTimingSVG(match, teamColors = { home: "#004d98", awa
 </svg>`;
 }
 
+/**
+ * Generates a horizontal bar chart of pass completion rate per player
+ * (Barça side only), sorted highest to lowest. Only includes players
+ * with a meaningful number of pass attempts, so subs with 2 passes at
+ * 100% don't dominate the top of the chart.
+ *
+ * @param {Object} match - normalized match object
+ * @param {string} barcaSide - "home" or "away", whichever side is Barça
+ * @param {number} minPasses - minimum passesAttempted to include a player
+ */
 export function generatePassCompletionChartSVG(match, barcaSide, minPasses = 15) {
   const players = (match.players ?? [])
     .filter((p) => p.team === barcaSide && p.passesAttempted >= minPasses)
     .sort((a, b) => (b.passCompletionRate ?? 0) - (a.passCompletionRate ?? 0))
-    .slice(0, 12);
+    .slice(0, 12); // cap at 12 bars so it stays readable
 
   const width = 700;
   const rowHeight = 32;

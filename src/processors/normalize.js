@@ -60,6 +60,13 @@ function countGoalsFromShotmap(shotmapData, side) {
   return shots.filter((s) => s.isHome === wantHome && s.shotType === "goal").length;
 }
 
+function extractTeamIds(raw) {
+  return {
+    homeTeamId: raw.bestPlayers?.bestHomeTeamPlayers?.[0]?.team?.id ?? null,
+    awayTeamId: raw.bestPlayers?.bestAwayTeamPlayers?.[0]?.team?.id ?? null,
+  };
+}
+
 function buildTeamStats(statisticsData, shotmapData, side) {
   const tackles = statWonAttempted(statisticsData, "wonTacklePercent", side);
   const dribbles = statWonAttempted(statisticsData, "dribblesPercentage", side);
@@ -118,7 +125,7 @@ function buildTeamStats(statisticsData, shotmapData, side) {
 }
 
 /** Maps one Sofascore lineups player entry into our normalized player shape. */
-function buildPlayer(entry,side) {
+function buildPlayer(entry, side) {
   const info = entry.player ?? {};
   const s = entry.statistics ?? {};
 
@@ -132,7 +139,8 @@ function buildPlayer(entry,side) {
       : null;
 
   return {
-    name: info.name ?? null, team: side ?? null,
+    name: info.name ?? null,
+    team: side ?? null, // "home" or "away" — needed to filter players by side
     position: entry.position ?? info.position ?? null,
     isSubstitute: entry.substitute ?? null,
     minutesPlayed: s.minutesPlayed ?? null,
@@ -197,6 +205,18 @@ function buildPlayer(entry,side) {
 }
 
 /**
+ * Extracts Sofascore team IDs from bestPlayers data — needed to build
+ * crest image URLs. bestHomeTeamPlayers[0].team.id / bestAwayTeamPlayers[0]
+ * reliably carry the team id for each side.
+ */
+function extractTeamIds(raw) {
+  return {
+    homeTeamId: raw.bestPlayers?.bestHomeTeamPlayers?.[0]?.team?.id ?? null,
+    awayTeamId: raw.bestPlayers?.bestAwayTeamPlayers?.[0]?.team?.id ?? null,
+  };
+}
+
+/**
  * @param {Object} raw - the combined scrape result:
  *   { statistics, bestPlayers, playerOfTheMatch, lineups, shotmap }
  * @param {Object} meta - match-level info not present in these 5 endpoints
@@ -207,6 +227,7 @@ function buildPlayer(entry,side) {
 export function normalizeMatch(raw, meta = {}) {
   const lineupsHome = raw.lineups?.home;
   const lineupsAway = raw.lineups?.away;
+  const { homeTeamId, awayTeamId } = extractTeamIds(raw);
 
   const homePlayers = (lineupsHome?.players ?? []).map((p) => buildPlayer(p, "home"));
   const awayPlayers = (lineupsAway?.players ?? []).map((p) => buildPlayer(p, "away"));
@@ -224,6 +245,8 @@ export function normalizeMatch(raw, meta = {}) {
       venue: meta.venue ?? null,
       referee: meta.referee ?? null,
       homeTeam: meta.homeTeam ?? null,
+      homeTeamId,
+      awayTeamId,
       awayTeam: meta.awayTeam ?? null,
       score: meta.score ?? {
         home: countGoalsFromShotmap(raw.shotmap, "home"),
