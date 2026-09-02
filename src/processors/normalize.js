@@ -209,12 +209,7 @@ function buildPlayer(entry, side) {
  * crest image URLs. bestHomeTeamPlayers[0].team.id / bestAwayTeamPlayers[0]
  * reliably carry the team id for each side.
  */
-function extractTeamIds(raw) {
-  return {
-    homeTeamId: raw.bestPlayers?.bestHomeTeamPlayers?.[0]?.team?.id ?? null,
-    awayTeamId: raw.bestPlayers?.bestAwayTeamPlayers?.[0]?.team?.id ?? null,
-  };
-}
+
 
 /**
  * @param {Object} raw - the combined scrape result:
